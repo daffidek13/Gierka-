@@ -25,11 +25,20 @@ for f in sorted(glob.glob(SRC+'/**/arkusz_sloty_*.png',recursive=True)):
     cells=[cv2.resize(sh[(i//3)*ch:(i//3+1)*ch,(i%3)*cw:(i%3+1)*cw],(480,600),interpolation=cv2.INTER_AREA) for i in range(6)]
     K=[key(c) for c in cells]
     # wyrównanie komórek względem siebie (przesunięcie)
+    def wa(q,M):return (cv2.warpAffine(q[0],M,(480,600),flags=cv2.INTER_LINEAR),cv2.warpAffine(q[1],M,(480,600),flags=cv2.INTER_LINEAR))
+    ref=K[0][1];rx0,ry0,rx1,ry1=bbox(ref)
+    for i in range(1,6):
+        x0_,y0_,x1_,y1_=bbox(K[i][1]);sc=(ry1-ry0)/max(1,(y1_-y0_))
+        if abs(sc-1)>.15:sc=1
+        M0=np.float32([[sc,0,(rx0+rx1)/2-sc*(x0_+x1_)/2],[0,sc,ry1-sc*y1_]]);K[i]=wa(K[i],M0)
+    for i in range(1,6):
+        Wt=ecc(gray(*K[0]),gray(*K[i]),cv2.MOTION_TRANSLATION)
+        if np.abs(Wt[:,2]).max()<60:K[i]=(cv2.warpAffine(K[i][0],Wt,(480,600),flags=cv2.INTER_LINEAR+cv2.WARP_INVERSE_MAP),cv2.warpAffine(K[i][1],Wt,(480,600),flags=cv2.INTER_LINEAR+cv2.WARP_INVERSE_MAP))
     for it in range(2):
         for i in range(6):
             o=np.median(np.stack([K[j][0]*K[j][1][...,None] for j in range(6) if j!=i]),0);oa=np.median(np.stack([K[j][1] for j in range(6) if j!=i]),0)
-            Wm=ecc(gray(o,oa),gray(*K[i]),cv2.MOTION_TRANSLATION)
-            if np.abs(Wm[:,2]).max()>.5 and np.abs(Wm[:,2]).max()<40:
+            Wm=ecc(gray(o,oa),gray(*K[i]),cv2.MOTION_AFFINE)
+            if np.abs(Wm[:,:2]-np.eye(2)).max()<.08 and np.abs(Wm[:,2]).max()<40:
                 K[i]=(cv2.warpAffine(K[i][0],Wm,(480,600),flags=cv2.INTER_LINEAR+cv2.WARP_INVERSE_MAP),cv2.warpAffine(K[i][1],Wm,(480,600),flags=cv2.INTER_LINEAR+cv2.WARP_INVERSE_MAP))
     Mf=np.median(np.stack([q[0]*q[1][...,None] for q in K]),0);Ma=np.median(np.stack([q[1] for q in K]),0);Mf=Mf/np.maximum(Ma[...,None],1e-3)
     # rejestracja do bazy: bbox -> afiniczne ECC
@@ -48,6 +57,11 @@ for f in sorted(glob.glob(SRC+'/**/arkusz_sloty_*.png',recursive=True)):
         cf,ca=K[i];d=np.sqrt(((cf-Mf)**2).sum(-1))*np.minimum(ca,1)
         new=(ca>.5)&(Ma<.5)
         m=((d>.16)&(ca>.5))|new
+        hsv=cv2.cvtColor((cf*255).astype(np.uint8),cv2.COLOR_RGB2HSV);hm=cv2.cvtColor((np.clip(Mf,0,1)*255).astype(np.uint8),cv2.COLOR_RGB2HSV)
+        skc=lambda h:(((h[...,0]<=16)|(h[...,0]>=170))&(h[...,1]>30)&(h[...,1]<140)&(h[...,2]>140))
+        msk=cv2.dilate((skc(hm)&(Ma>.5)).astype(np.uint8),np.ones((15,15),np.uint8))>0
+        skm=(skc(hm)&(Ma>.5));sc_=np.median(Mf[skm],0) if skm.sum()>50 else np.array([1,.8,.7])
+        m&=~(skc(hsv)&msk&(np.sqrt(((cf-sc_)**2).sum(-1))<.10))
         zone=base[:,(i+1)*480:(i+2)*480,3]>.1  # strefa domyślnej warstwy w układzie bazy
         Ti=cv2.invertAffineTransform(T);zone=cv2.warpAffine(zone.astype(np.uint8),Ti,(480,600))>0
         zone=cv2.dilate(zone.astype(np.uint8),np.ones((61,61),np.uint8))>0
@@ -58,7 +72,10 @@ for f in sorted(glob.glob(SRC+'/**/arkusz_sloty_*.png',recursive=True)):
         lab,n=ndimage.label(m)
         if n:
             sz=ndimage.sum(np.ones_like(m),lab,range(1,n+1));mx=sz.max();m=np.isin(lab,[j+1 for j,v in enumerate(sz) if v>max(150,mx*.04)])
-        m=ndimage.binary_fill_holes(m)&(ca>.3)
+        hl=ndimage.binary_fill_holes(m)&~m;lh,nh=ndimage.label(hl)
+        if nh:
+            hs=ndimage.sum(np.ones_like(hl),lh,range(1,nh+1));m=m|np.isin(lh,[j+1 for j,v in enumerate(hs) if v<350])
+        m&=(ca>.3)
         a=cv2.GaussianBlur(m.astype(np.float32),(3,3),0)*ca
         if st=='arcymag' and i==4:a=np.where(m,1.0,a)
         lay=np.dstack([cf,a]);lay=cv2.warpAffine(lay,T,(480,600),flags=cv2.INTER_LINEAR)
