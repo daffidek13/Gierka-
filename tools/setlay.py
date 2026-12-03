@@ -38,7 +38,9 @@ def run(SRC,REPO,OUT):
         return best
     for i in range(6):
         (dx,dy),_=cv2.phaseCorrelate(G1b.astype(np.float64),cv2.GaussianBlur(CL[i][2],(0,0),4).astype(np.float64))
-        R[i]=fit(i,[np.float32([[1,0,dx],[0,1,dy]])])
+        ys,xs=np.where(Ba>.5);yc,xc=np.where(CL[i][1]>.5);sc=(yc.max()-yc.min())/max(1,ys.max()-ys.min())
+        Wb=np.float32([[sc,0,(xc.min()+xc.max())/2-sc*(xs.min()+xs.max())/2],[0,sc,yc.max()-sc*ys.max()]])
+        R[i]=fit(i,[np.float32([[1,0,dx],[0,1,dy]]),Wb])
     for rep in range(2):
         for i in range(6):
             others=[R[j][1] for j in sorted(range(6),key=lambda j:(j//3!=i//3,abs(j-i))) if j!=i and R[j] and R[j][0]>.6]
@@ -69,6 +71,7 @@ def run(SRC,REPO,OUT):
         hl=ndimage.binary_fill_holes(mm)&~mm;lh,nh=ndimage.label(hl)
         if nh:
             hs=ndimage.sum(np.ones_like(hl),lh,range(1,nh+1));mm=mm|np.isin(lh,[j+1 for j,v in enumerate(hs) if v<350])
+        if i in (4,5):mm=mm|(cv2.morphologyEx(mm.astype(np.uint8),cv2.MORPH_CLOSE,np.ones((17,17),np.uint8)).astype(bool)&(Ma>.5))
         mm&=(ca>.3)
         a=cv2.GaussianBlur(mm.astype(np.float32),(3,3),0)*ca
         if st=='arcymag' and i==4:a=np.where(mm,1.0,a)
